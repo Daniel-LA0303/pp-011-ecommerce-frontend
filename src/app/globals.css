@@ -1,26 +1,133 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --primary: #FFFFFF;
+  --sub: #F2F2F2;
+  --ter: #000000;
+  --selected: #CCCCCC;
+  --hover: #DEDEDE;
+  --muted: #737373;
+  --border: #E0E0E0;
+  --disabled: #EAEAEA;
 }
 
+[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #212121;
+  --sub: #2A2A2A;
+  --ter: #F2F2F2;
+  --selected: #484848;
+  --hover: #383838;
+  --muted: #A3A3A3;
+  --border: #383838;
+  --disabled: #303030;
+}
+
+[data-theme="sage"] {
+  color-scheme: light;
+  --primary: #E8EEE5;
+  --sub: #F1F4EF;
+  --ter: #39483B;
+  --selected: #C8D5C5;
+  --hover: #D5E0D2;
+  --muted: #6C786C;
+  --border: #D8E0D5;
+  --disabled: #E1E8DE;
+}
+
+[data-theme="dusty-rose"] {
+  color-scheme: light;
+  --primary: #F4E8EB;
+  --sub: #F8F1F3;
+  --ter: #60434D;
+  --selected: #E4CBD3;
+  --hover: #EBD9DF;
+  --muted: #8A737C;
+  --border: #E7D6DC;
+  --disabled: #F0E4E8;
+}
+
+[data-theme="lavender"] {
+  color-scheme: light;
+  --primary: #ECEAF3;
+  --sub: #F3F1F7;
+  --ter: #464256;
+  --selected: #D3CEE2;
+  --hover: #E0DCEA;
+  --muted: #777286;
+  --border: #DCD8E8;
+  --disabled: #E8E5EF;
+}
+
+/* ========== TAILWIND TOKENS ========== */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-primary: var(--primary);
+  --color-sub: var(--sub);
+  --color-ter: var(--ter);
+  --color-selected: var(--selected);
+  --color-hover: var(--hover);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-disabled: var(--disabled);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  /* Badges: pasteles fijos */
+  --color-badge-new: #DBEAFE;
+  --color-on-badge-new: #1E3A8A;
+  --color-badge-popular: #DCFCE7;
+  --color-on-badge-popular: #14532D;
+  --color-badge-limited: #FEF3C7;
+  --color-on-badge-limited: #78350F;
+
+  /* Tipografía: text-display-lg, text-title-md, etc. */
+  --text-display-lg: 60px;
+  --text-display-lg--line-height: 66px;
+  --text-display-lg--letter-spacing: -1.5px;
+  --text-display-lg--font-weight: 300;
+
+  --text-display-lg-mobile: 32px;
+  --text-display-lg-mobile--line-height: 38px;
+  --text-display-lg-mobile--font-weight: 300;
+
+  --text-headline-lg: 36px;
+  --text-headline-lg--line-height: 44px;
+  --text-headline-lg--font-weight: 300;
+
+  --text-headline-md: 30px;
+  --text-headline-md--line-height: 36px;
+  --text-headline-md--font-weight: 300;
+
+  --text-title-lg: 20px;
+  --text-title-lg--line-height: 28px;
+  --text-title-lg--font-weight: 500;
+
+  --text-title-md: 16px;
+  --text-title-md--line-height: 24px;
+  --text-title-md--font-weight: 500;
+
+  --text-body-md: 14px;
+  --text-body-md--line-height: 22px;
+
+  --text-label-lg: 14px;
+  --text-label-lg--line-height: 20px;
+  --text-label-lg--font-weight: 500;
+
+  --text-label-sm: 12px;
+  --text-label-sm--line-height: 16px;
+  --text-label-sm--font-weight: 500;
+}
+
+/* ========== BASE ========== */
+@layer base {
+  * {
+    border-color: var(--border); /* en v4 el default es currentColor */
   }
-}
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  body {
+    background-color: var(--sub);
+    color: var(--ter);
+    transition: background-color 0.3s ease, color 0.3s ease;
+  }
 }
