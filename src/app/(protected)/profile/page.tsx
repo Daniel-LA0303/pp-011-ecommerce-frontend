@@ -65,7 +65,7 @@ export default function ProfilePage() {
           initial="hidden"
           animate="show"
         >
-          <div className="mx-auto flex flex-col items-start gap-10 px-6 lg:flex-row lg:px-8">
+          <div className="mx-auto max-w-7xl flex flex-col items-start gap-10 px-6 lg:flex-row lg:px-8">
             <div className="flex w-full min-w-0 flex-1 flex-col gap-6">
 
               {/* Personal information */}

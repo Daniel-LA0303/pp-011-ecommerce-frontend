@@ -1,255 +1,391 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import {
-  Truck,
-  MessageCircle,
-  Tag,
-  Package,
-  Info,
   Bell,
   CheckCheck,
+  Truck,
+  Package,
+  CreditCard,
+  Tag,
+  ShieldAlert,
+  Info,
 } from "lucide-react";
+import { ApiError } from "next/dist/server/api-utils";
 
-type NotificationCategory = "Orders" | "Messages" | "Promotions" | "System";
+import Spinner from "@/shared/components/Spinner";
+import { useAuth } from "@/features/contexts/auth/hook/useAuth";
+import { useApi } from "@/shared/hooks/useRequest";
 
-interface Notification {
-  id: string;
-  title: string;
-  description: string;
-  date: string;
-  category: NotificationCategory;
-  icon: typeof Bell;
-  unread: boolean;
+import {
+  NotificationResponse,
+  NotificationCategory,
+  NotificationType,
+} from "@/features/notifications/notifications.interfaces";
+
+interface NotificationsData {
+  content: NotificationResponse[];
+  last: boolean;
+  totalElements: number;
 }
 
-const initialNotifications: Notification[] = [
-  {
-    id: "1",
-    title: "Order #ST-8971 shipped",
-    description: "Your parcel is in transit with DHL Express and arrives Thursday.",
-    date: "2h ago",
-    category: "Orders",
-    icon: Truck,
-    unread: true,
-  },
-  {
-    id: "2",
-    title: "New message from Krono Atelier",
-    description: "Replied to your question about Field Chrono 38 strap sizing.",
-    date: "4h ago",
-    category: "Messages",
-    icon: MessageCircle,
-    unread: true,
-  },
-  {
-    id: "3",
-    title: "Price drop on a saved item",
-    description: "Monolith Desk Speaker is now 15% off at $289.00.",
-    date: "6h ago",
-    category: "Promotions",
-    icon: Tag,
-    unread: true,
-  },
-  {
-    id: "4",
-    title: "Back in stock",
-    description: "Canvas Weekender Tote in sand is available again in limited numbers.",
-    date: "1d ago",
-    category: "Orders",
-    icon: Package,
-    unread: false,
-  },
-  {
-    id: "5",
-    title: "Autumn workspace edit ending soon",
-    description: "Seasonal pricing on desk audio and lighting closes Sunday.",
-    date: "2d ago",
-    category: "Promotions",
-    icon: Tag,
-    unread: false,
-  },
-  {
-    id: "6",
-    title: "Order #ST-8814 delivered",
-    description: "Signed for at your front desk on Mercer St.",
-    date: "Nov 2",
-    category: "Orders",
-    icon: Package,
-    unread: false,
-  },
-  {
-    id: "7",
-    title: "Payment method expired",
-    description: "Your Amex ending 1004 has expired. Update it in Payment methods.",
-    date: "Oct 24",
-    category: "System",
-    icon: Info,
-    unread: false,
-  },
-  {
-    id: "8",
-    title: "Welcome to Studio Shop",
-    description: "Your account is verified and ready for quiet discovery.",
-    date: "Oct 10",
-    category: "System",
-    icon: Info,
-    unread: false,
-  },
+const PAGE_SIZE = 20;
+
+const SORT_OPTIONS = [
+  { value: "createdAt,desc", label: "Newest" },
+  { value: "createdAt,asc", label: "Oldest" },
+  { value: "title,asc", label: "A → Z" },
+  { value: "title,desc", label: "Z → A" },
 ];
 
-const filters = ["All", "Orders", "Messages", "Promotions", "System"] as const;
-
-type Filter = (typeof filters)[number];
-
 export default function NotificationsPage() {
-  const [activeFilter, setActiveFilter] = useState<Filter>("All");
-  const [notifications, setNotifications] = useState(initialNotifications);
+  const { session } = useAuth();
 
-  const filteredNotifications = notifications.filter(
-    (notification) =>
-      activeFilter === "All" || notification.category === activeFilter
-  );
-
-  const markAllAsRead = () => {
-    setNotifications((prev) =>
-      prev.map((notification) => ({ ...notification, unread: false }))
-    );
-  };
+  if (!session?.id) return <Spinner />;
 
   return (
-    <main className="flex-1">
-      <section className="bg-primary py-12 lg:py-16">
-        <div className="mx-auto flex max-w-7xl flex-col items-start gap-10 px-6 lg:flex-row lg:px-8">
+    <Notifications key={session.id} userId={session.id} />
+  );
+}
 
-          {/* Right content */}
-          <div className="flex w-full min-w-0 flex-1 flex-col gap-6">
+function Notifications({ userId }: { userId: string }) {
+  const api = useApi({ getToken: () => localStorage.getItem("token") });
 
-            {/* Notification actions */}
-            <div className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-2 text-body-md text-muted">
-                <Bell size={18} />
-                <span>
-                  {notifications.filter((n) => n.unread).length} unread notifications
-                </span>
-              </div>
+  const [sort, setSort] = useState(SORT_OPTIONS[0].value);
+  const [page, setPage] = useState(0);
+  const [attempt, setAttempt] = useState(0);
 
-              <button
-                type="button"
-                onClick={markAllAsRead}
-                className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border bg-sub px-4 py-2 text-label-lg text-ter transition-colors duration-200 hover:bg-hover"
-              >
-                <CheckCheck size={16} />
-                Mark all as read
-              </button>
-            </div>
+  const [items, setItems] = useState<NotificationResponse[]>([]);
+  const [total, setTotal] = useState(0);
+  const [last, setLast] = useState(false);
 
-            {/* Filter chips */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1">
-              {filters.map((filter) => (
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const sentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchNotifications = async () => {
+      try {
+        const data = await api.get<NotificationsData>(
+          `/notifications/get-notifications-by-recipient/${userId}`,
+          {
+            auth: true,
+            params: {
+              unreadOnly: false,
+              page,
+              size: PAGE_SIZE,
+              sort,
+            },
+          }
+        );
+
+        if (cancelled) return;
+
+        setItems((prev) =>
+          page === 0 ? data.content : [...prev, ...data.content]
+        );
+
+        setTotal(data.totalElements);
+        setLast(data.last);
+      } catch (e) {
+        if (cancelled) return;
+
+        setError(
+          e instanceof ApiError
+            ? e.message
+            : "Could not load your notifications"
+        );
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    fetchNotifications();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, page, sort, attempt]);
+
+  useEffect(() => {
+    const node = sentinelRef.current;
+
+    if (!node || loading || last || error) return;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+
+        observer.disconnect();
+        setLoading(true);
+        setPage((p) => p + 1);
+      },
+      { rootMargin: "300px" }
+    );
+
+    observer.observe(node);
+
+    return () => observer.disconnect();
+  }, [loading, last, error]);
+
+  const handleSort = (value: string) => {
+    if (value === sort) return;
+
+    setSort(value);
+    setPage(0);
+    setItems([]);
+    setTotal(0);
+    setLast(false);
+    setError(null);
+    setLoading(true);
+  };
+
+  const handleRetry = () => {
+    setError(null);
+    setLoading(true);
+    setAttempt((a) => a + 1);
+  };
+
+  const isEmpty = !loading && !error && last && items.length === 0;
+
+  const unreadCount = items.filter((item) => !item.read).length;
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="flex w-full min-w-0 flex-col gap-6">
+
+        {/* Filter */}
+        <div className="flex w-full flex-col gap-3 rounded-2xl border border-border bg-sub p-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="px-2 text-label-lg tabular-nums text-ter">
+            {total} {total === 1 ? "notification" : "notifications"}
+          </p>
+
+          <div
+            role="group"
+            aria-label="Sort notifications"
+            className="grid grid-cols-4 gap-1 rounded-full border border-border bg-primary p-1"
+          >
+            {SORT_OPTIONS.map((option) => {
+              const active = option.value === sort;
+
+              return (
                 <button
-                  key={filter}
+                  key={option.value}
                   type="button"
-                  onClick={() => setActiveFilter(filter)}
-                  className={`shrink-0 rounded-full px-4 py-2 text-body-md transition-colors duration-200 ${
-                    activeFilter === filter
-                      ? "bg-ter text-primary"
-                      : "bg-sub text-ter hover:bg-hover"
+                  aria-pressed={active}
+                  onClick={() => handleSort(option.value)}
+                  className={`relative whitespace-nowrap rounded-full px-3 py-1.5 text-label-lg transition-colors sm:px-4 ${
+                    active ? "text-primary" : "text-ter hover:bg-hover"
                   }`}
                 >
-                  {filter}
+                  {active && (
+                    <motion.span
+                      layoutId="notifications-sort-pill"
+                      transition={{
+                        type: "spring",
+                        stiffness: 400,
+                        damping: 32,
+                      }}
+                      className="absolute inset-0 rounded-full bg-ter"
+                    />
+                  )}
+
+                  <span className="relative">{option.label}</span>
                 </button>
-              ))}
-            </div>
-
-            {/* Notifications list */}
-            <div className="overflow-hidden rounded-2xl border border-border bg-sub divide-y divide-border">
-              {filteredNotifications.length === 0 ? (
-                <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
-                  <Bell size={32} className="text-muted" />
-                  <p className="text-title-md text-ter">
-                    No notifications
-                  </p>
-                  <p className="text-body-md text-muted">
-                    There are no notifications in this category.
-                  </p>
-                </div>
-              ) : (
-                filteredNotifications.map((notification) => {
-                  const Icon = notification.icon;
-
-                  return (
-                    <article
-                      key={notification.id}
-                      className={`flex items-start gap-4 p-5 transition-colors duration-200 ${
-                        notification.unread ? "bg-primary" : "bg-sub"
-                      }`}
-                    >
-                      {/* Notification icon */}
-                      <div
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border ${
-                          notification.unread ? "bg-sub" : "bg-primary"
-                        }`}
-                      >
-                        <Icon size={18} className="text-ter" />
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-start justify-between gap-3">
-                          <p className="text-title-md text-ter">
-                            {notification.title}
-                          </p>
-
-                          <div className="flex shrink-0 items-center gap-2">
-                            <span
-                              className={`text-label-sm tabular-nums ${
-                                notification.unread
-                                  ? "text-muted"
-                                  : "text-muted"
-                              }`}
-                            >
-                              {notification.date}
-                            </span>
-
-                            {notification.unread && (
-                              <span
-                                className="h-2 w-2 rounded-full bg-ter"
-                                aria-label="Unread"
-                              />
-                            )}
-                          </div>
-                        </div>
-
-                        <p
-                          className={`mt-0.5 truncate text-body-md ${
-                            notification.unread
-                              ? "text-muted"
-                              : "text-muted"
-                          }`}
-                        >
-                          {notification.description}
-                        </p>
-                      </div>
-                    </article>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Load more */}
-            <div className="flex justify-center pt-2">
-              <button
-                type="button"
-                className="rounded-full bg-sub px-7 py-3 text-label-lg text-ter transition-colors duration-200 hover:bg-hover"
-              >
-                Load more
-              </button>
-            </div>
-
+              );
+            })}
           </div>
         </div>
-      </section>
-    </main>
+
+        {/* Unread information */}
+        <div className="flex items-center gap-2 px-1 text-body-md text-muted">
+          <Bell size={17} />
+          <span>
+            {unreadCount} unread in loaded notifications
+          </span>
+        </div>
+
+        {/* Notifications */}
+        <div className="overflow-hidden rounded-2xl border border-border bg-sub divide-y divide-border">
+          <AnimatePresence mode="popLayout">
+            {items.map((notification, index) => (
+              <motion.div
+                key={notification.id}
+                layout
+                initial={{ opacity: 0, y: 15 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  transition: { delay: (index % PAGE_SIZE) * 0.03 },
+                }}
+                exit={{ opacity: 0, scale: 0.98 }}
+              >
+                <NotificationCard notification={notification} />
+              </motion.div>
+            ))}
+          </AnimatePresence>
+
+          {isEmpty && (
+            <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
+              <Bell size={32} className="text-muted" />
+
+              <p className="text-title-md text-ter">
+                No notifications yet
+              </p>
+
+              <p className="text-body-md text-muted">
+                You are all caught up. New notifications will appear here.
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Loading */}
+        {loading && (
+          <div className="flex justify-center py-8">
+            <Spinner />
+          </div>
+        )}
+
+        {/* Error */}
+        {error && (
+          <div role="alert" className="text-center text-body-md text-ter">
+            {error}{" "}
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="underline"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        <div ref={sentinelRef} className="h-px" />
+      </div>
+    </MotionConfig>
   );
+}
+
+/* ---------- Notification Card ---------- */
+
+function NotificationCard({
+  notification: n,
+}: {
+  notification: NotificationResponse;
+}) {
+  const Icon = getNotificationIcon(n.type, n.category);
+
+  const date = new Date(n.createdAt);
+
+  const formattedDate = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+
+  return (
+    <article
+      className={`flex items-start gap-4 p-5 transition-colors duration-200 ${
+        !n.read ? "bg-primary" : "bg-sub"
+      }`}
+    >
+      {/* Icon */}
+      <div
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border ${
+          !n.read ? "bg-sub" : "bg-primary"
+        }`}
+      >
+        <Icon size={18} className="text-ter" />
+      </div>
+
+      {/* Content */}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="text-title-md text-ter">
+              {n.title}
+            </p>
+
+            {n.important && (
+              <span className="shrink-0 rounded-full bg-ter px-2 py-0.5 text-label-sm text-primary">
+                Important
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-label-sm tabular-nums text-muted">
+              {formattedDate}
+            </span>
+
+            {!n.read && (
+              <span
+                className="h-2 w-2 rounded-full bg-ter"
+                aria-label="Unread"
+              />
+            )}
+          </div>
+        </div>
+
+        <p className="mt-1 text-body-md text-muted">
+          {n.message}
+        </p>
+      </div>
+    </article>
+  );
+}
+
+/* ---------- Icon mapping ---------- */
+
+function getNotificationIcon(
+  type: NotificationType,
+  category: NotificationCategory
+) {
+  switch (type) {
+    case NotificationType.ORDER_CREATED:
+    case NotificationType.ORDER_DELIVERED:
+    case NotificationType.ORDER_CANCELLED:
+      return Package;
+
+    case NotificationType.PAYMENT_SUCCESS:
+    case NotificationType.PAYMENT_FAILED:
+    case NotificationType.PAYMENT_REFUNDED:
+      return CreditCard;
+
+    case NotificationType.SHIPMENT_DISPATCHED:
+    case NotificationType.SHIPMENT_DELIVERED:
+      return Truck;
+
+    case NotificationType.CAMPAIGN_DISCOUNT:
+    case NotificationType.CAMPAIGN_PRODUCT_OFFER:
+      return Tag;
+
+    case NotificationType.ACCOUNT_ALERT:
+      return ShieldAlert;
+
+    default:
+      switch (category) {
+        case NotificationCategory.ORDER:
+          return Package;
+        case NotificationCategory.PAYMENT:
+          return CreditCard;
+        case NotificationCategory.SHIPMENT:
+          return Truck;
+        case NotificationCategory.CAMPAIGN:
+          return Tag;
+        case NotificationCategory.SECURITY:
+          return ShieldAlert;
+        default:
+          return Info;
+      }
+  }
 }
