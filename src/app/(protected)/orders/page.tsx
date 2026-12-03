@@ -1,6 +1,7 @@
 "use client";
 
-import Spinner from "@/shared/components/spinner";
+
+import Spinner from "@/shared/components/Spinner";
 import { useEffect, useState } from "react";
 
 
@@ -154,7 +155,7 @@ export default function OrdersPage() {
       {/* ======================= LOADING / EMPTY / LIST ======================= */}
       {!orders ? (
         <div className="flex justify-center py-16">
-          <Spinner size={28} />
+          <Spinner  />
         </div>
       ) : orders.length === 0 ? (
         <p className="py-16 text-center text-body-md text-muted">No orders found.</p>
@@ -285,7 +286,7 @@ export default function OrdersPage() {
                 disabled={loadingMore}
                 className="inline-flex items-center gap-2 rounded-full bg-sub px-7 py-3 text-label-lg transition-colors duration-200 hover:bg-hover disabled:opacity-60"
               >
-                {loadingMore && <Spinner size={16} />}
+                {loadingMore && <Spinner />}
                 {loadingMore ? "Loading..." : "Load more"}
               </button>
             </div>

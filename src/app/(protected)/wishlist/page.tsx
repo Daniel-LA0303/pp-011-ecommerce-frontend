@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Heart } from "lucide-react";
-import Spinner from "@/shared/components/spinner";
+import Spinner from "@/shared/components/Spinner";
+
 
 // Move to products-interfaces.ts later
 interface WishlistItem {
@@ -71,7 +72,7 @@ export default function WishlistPage() {
   if (!items) {
     return (
       <div className="flex justify-center py-16">
-        <Spinner size={28} />
+        <Spinner />
       </div>
     );
   }

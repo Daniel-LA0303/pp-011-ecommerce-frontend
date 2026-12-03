@@ -19,6 +19,8 @@ import {
     UsersRound,
     Target
 } from "lucide-react";
+import { useAuth } from "@/features/contexts/auth/hook/useAuth";
+import { Guard } from "@/shared/helpers/guard";
 
 const userLinks = [
     { href: "/orders", label: "Orders", icon: Receipt },
@@ -46,9 +48,11 @@ export default function UserLayout({
 }) {
     return (
         <Suspense fallback={<div className="min-h-screen bg-primary" />}>
-            <UserLayoutContent>
-                {children}
-            </UserLayoutContent>
+            <Guard>
+                <UserLayoutContent>
+                    {children}
+                </UserLayoutContent>
+            </Guard>
         </Suspense>
     );
 }
@@ -62,6 +66,11 @@ function UserLayoutContent({
 
     const isActive = (href: string) =>
         pathname === href || pathname.startsWith(`${href}/`);
+
+    const { hasRole } = useAuth();
+    const isSeller = hasRole('ROLE_SELLER', 'ROLE_ADMIN');
+
+
 
     return (
         <main className="flex-1">
@@ -78,31 +87,32 @@ function UserLayoutContent({
                         <nav className="flex flex-col gap-6">
 
                             {/* Seller section */}
-                            <div>
-                                <div className="mb-3 flex items-center gap-2 px-4">
-                                    <Store size={16} className="text-muted" />
-                                    <span className="text-label-sm uppercase tracking-wider text-muted">
-                                        Seller
-                                    </span>
-                                </div>
+                            {isSeller && (
+                                <div>
+                                    <div className="mb-3 flex items-center gap-2 px-4">
+                                        <Store size={16} className="text-muted" />
+                                        <span className="text-label-sm uppercase tracking-wider text-muted">
+                                            Seller
+                                        </span>
+                                    </div>
 
-                                <div className="flex gap-1 overflow-x-auto lg:flex-col">
-                                    {sellerLinks.map(({ href, label, icon: Icon }) => (
-                                        <Link
-                                            key={href}
-                                            href={href}
-                                            className={`inline-flex shrink-0 items-center gap-3 rounded-full px-4 py-2 text-body-md transition-colors duration-200 ${
-                                                isActive(href)
+                                    <div className="flex gap-1 overflow-x-auto lg:flex-col">
+                                        {sellerLinks.map(({ href, label, icon: Icon }) => (
+                                            <Link
+                                                key={href}
+                                                href={href}
+                                                className={`inline-flex shrink-0 items-center gap-3 rounded-full px-4 py-2 text-body-md transition-colors duration-200 ${isActive(href)
                                                     ? "bg-selected"
                                                     : "hover:bg-hover"
-                                            }`}
-                                        >
-                                            <Icon size={18} aria-hidden="true" />
-                                            {label}
-                                        </Link>
-                                    ))}
+                                                    }`}
+                                            >
+                                                <Icon size={18} aria-hidden="true" />
+                                                {label}
+                                            </Link>
+                                        ))}
+                                    </div>
                                 </div>
-                            </div>
+                            )}
 
                             {/* Separator */}
                             <div className="border-t border-border" />
@@ -121,11 +131,10 @@ function UserLayoutContent({
                                         <Link
                                             key={href}
                                             href={href}
-                                            className={`inline-flex shrink-0 items-center gap-3 rounded-full px-4 py-2 text-body-md transition-colors duration-200 ${
-                                                isActive(href)
-                                                    ? "bg-selected"
-                                                    : "hover:bg-hover"
-                                            }`}
+                                            className={`inline-flex shrink-0 items-center gap-3 rounded-full px-4 py-2 text-body-md transition-colors duration-200 ${isActive(href)
+                                                ? "bg-selected"
+                                                : "hover:bg-hover"
+                                                }`}
                                         >
                                             <Icon size={18} aria-hidden="true" />
                                             {label}

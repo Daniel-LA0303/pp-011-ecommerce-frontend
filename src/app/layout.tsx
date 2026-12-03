@@ -4,6 +4,7 @@ import "./globals.css";
 import { ThemeProvider } from "@/shared/providers/theme-provider";
 import { ReactNode } from "react";
 import HeaderLayout from "@/shared/ui/layouts/header-layout";
+import { AuthProvider } from "@/features/contexts/auth/AuthContext";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -31,8 +32,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <ThemeProvider>
 
           {/* main layout */}
-          <HeaderLayout />
-          <main>{children}</main>
+          <AuthProvider>
+            <HeaderLayout />
+            <main>{children}</main>
+          </AuthProvider>
         </ThemeProvider>
       </body>
     </html>

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Lock, MoreHorizontal } from "lucide-react";
-import Spinner from "@/shared/components/spinner";
+import Spinner from "@/shared/components/Spinner";
 
 // Move to payments interfaces file later (features/payments)
 interface PaymentCard {
@@ -100,7 +100,7 @@ export default function PaymentMethodsPage() {
           The row could be a component: <PaymentCardRow /> ======================= */}
       {!cards ? (
         <div className="flex justify-center py-16">
-          <Spinner size={28} />
+          <Spinner  />
         </div>
       ) : cards.length === 0 ? (
         <p className="py-8 text-center text-body-md text-muted">No saved cards yet.</p>

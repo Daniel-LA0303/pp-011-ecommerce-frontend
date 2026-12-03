@@ -1,11 +1,16 @@
 "use client"
+import ModalAuth from '@/features/auth/components/ModalAuth';
+import { useAuth } from '@/features/contexts/auth/hook/useAuth';
 import { useAppTheme } from '@/features/contexts/theme/hook/useAppTheme';
 import { Check, Palette, Search, ShoppingBag, User, X } from 'lucide-react';
+import Link from 'next/link';
 import React, { useState } from 'react'
 
 const navLinks = ["Home", "Products", "New In", "Stories"];
 
 const HeaderLayout = () => {
+
+  const { session } = useAuth();
 
   const { theme, setTheme, themes, mounted } = useAppTheme();
   const [themeOpen, setThemeOpen] = useState(false);
@@ -13,9 +18,8 @@ const HeaderLayout = () => {
   //const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [authOpen, setAuthOpen] = useState(false);
 
-    const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
-
-      const isSignIn = authMode === "signin";
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const isSignIn = authMode === "signin";
 
   // --- Functions ---
   // Adds the quantity chosen on the card to the cart (defaults to 1)
@@ -54,9 +58,12 @@ const HeaderLayout = () => {
             <button aria-label="Search" className="flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200 hover:bg-hover">
               <Search size={20} />
             </button>
-            <button aria-label="Profile" className="flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200 hover:bg-hover">
-              <User size={20} />
-            </button>
+            <Link
+              href='/profile'
+              className="flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200 hover:bg-hover"
+            >
+                            <User size={20} />
+            </Link>
 
             {/* Cart with counter */}
             <button aria-label={`Cart with 8 items`} className="relative flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200 hover:bg-hover">
@@ -106,69 +113,23 @@ const HeaderLayout = () => {
             </div>
           </div>
 
-          <button
-            onClick={() => setAuthOpen(true)}
-            className="rounded-full bg-ter px-5 py-2 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90"
-          >
-            Sign In
-          </button>
+          {!session && (
+            <button
+              onClick={() => setAuthOpen(true)}
+              className="rounded-full bg-ter px-5 py-2 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90 cursor-pointer"
+            >
+              Sign In
+            </button>
+          )}
         </div>
       </div>
 
       {authOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ter/40 p-6" role="dialog" aria-modal="true">
-          <div className="flex w-full max-w-md flex-col gap-6 rounded-2xl border border-border bg-primary p-8">
-            <header className="flex items-center justify-between">
-              <h2 className="text-title-lg">{isSignIn ? "Welcome back" : "Create account"}</h2>
-              <button onClick={() => setAuthOpen(false)} aria-label="Close" className="flex h-9 w-9 items-center justify-center rounded-full text-muted transition-colors duration-200 hover:bg-hover hover:text-ter">
-                <X size={20} />
-              </button>
-            </header>
-
-            {/* Sign In / Sign Up toggle */}
-            <div className="grid grid-cols-2 rounded-full bg-sub p-1">
-              <button
-                onClick={() => setAuthMode("signin")}
-                className={`rounded-full py-2 text-label-lg transition-colors duration-200 ${isSignIn ? "bg-primary text-ter" : "text-muted hover:text-ter"}`}
-              >
-                Sign In
-              </button>
-              <button
-                onClick={() => setAuthMode("signup")}
-                className={`rounded-full py-2 text-label-lg transition-colors duration-200 ${!isSignIn ? "bg-primary text-ter" : "text-muted hover:text-ter"}`}
-              >
-                Sign Up
-              </button>
-            </div>
-
-            <form
-              className="flex flex-col gap-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setAuthOpen(false);
-              }}
-            >
-              <label className="flex flex-col gap-1.5">
-                <span className="text-label-sm text-muted">Email</span>
-                <input type="email" placeholder="you@studio.com" className="w-full rounded-2xl border border-border bg-primary px-4 py-2.5 text-body-md placeholder:text-muted focus:border-ter focus:outline-none" />
-              </label>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-label-sm text-muted">Password</span>
-                <input type="password" placeholder="••••••••" className="w-full rounded-2xl border border-border bg-primary px-4 py-2.5 text-body-md placeholder:text-muted focus:border-ter focus:outline-none" />
-              </label>
-              <button type="submit" className="mt-2 w-full rounded-full bg-ter py-3 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90">
-                {isSignIn ? "Sign In" : "Sign Up"}
-              </button>
-            </form>
-
-            <p className="text-center text-body-md text-muted">
-              {isSignIn ? "New to Studio Shop?" : "Already have an account?"}
-              <button onClick={() => setAuthMode(isSignIn ? "signup" : "signin")} className="ml-1 text-ter underline underline-offset-4 transition-colors duration-200 hover:text-muted">
-                {isSignIn ? "Create an account" : "Sign In"}
-              </button>
-            </p>
-          </div>
-        </div>
+        <ModalAuth
+          setAuthMode={setAuthMode}
+          setAuthOpen={setAuthOpen}
+          isSignIn={isSignIn}
+        />
       )}
     </header>
   )
