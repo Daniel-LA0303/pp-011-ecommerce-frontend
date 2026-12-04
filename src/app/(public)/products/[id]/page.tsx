@@ -1,313 +1,279 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
-import Link from "next/link";
-import { useParams } from "next/navigation";
-import {
-  Search, User, ShoppingBag, Palette, X, Check, Star,
-  Heart, Minus, Plus, ChevronDown,
-} from "lucide-react";
-import { useAppTheme } from "@/features/contexts/theme/hook/useAppTheme";
-import FooterPublicLayout from "@/shared/ui/layouts/footer-public-layout";
-
 /* ============================================================
-   TYPES
-   Mirror of GetProductByIdPublicDTO (Java -> TypeScript)
-   UUID -> string | BigDecimal -> number | LocalDateTime -> ISO string
-   Map<String, Object> -> Record<string, unknown>
+   PRODUCT DETAIL  (todo en un solo archivo)
+   Ruta sugerida: app/products/[id]/page.tsx
    ============================================================ */
 
-// ASSUMED shapes: send me the real records (CategoryPublicDTO, InventoryPublicDTO,
-// ImagePublicDTO) and I adjust these three interfaces.
-interface CategoryPublic {
-  categoryId: string;
-  name: string;
-}
-interface InventoryPublic {
-  quantity: number; // available stock
-}
-interface ImagePublic {
-  imageId: string;
-  url: string;
-  isPrimary: boolean;
-}
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { motion } from "framer-motion";
+import {
+  ChevronDown, ChevronLeft, ChevronRight, Heart, ImageOff, Minus, Plus, Star,
+} from "lucide-react";
+import FooterPublicLayout from "@/shared/ui/layouts/footer-public-layout";
 
-interface Product {
+import { useAuth } from "@/features/contexts/auth/hook/useAuth"; // TODO: ajustar ruta
+import { useApi } from "@/shared/hooks/useRequest";
+import { ApiError } from "@/shared/helpers/apierror";
+
+/* ---------------------------- Types ---------------------------- */
+type InventoryStatus = "IN_STOCK" | "LOW_STOCK" | "OUT_OF_STOCK";
+
+interface ProductDetail {
   productId: string;
   name: string;
   description: string;
   price: number;
-  discountedPrice: number;
+  discountedPrice: number | null;
   averageRating: number;
   totalReviews: number;
   isPromo: boolean;
-  discountPercentage: number;
+  discountPercentage: number | null;
   image: string | null;
   sku: string;
-  inventoryStatus: boolean; // true = in stock
-  createdAt: string;
+  inventoryStatus: InventoryStatus;
+  createdAt: string | null;
   promoEndsAt: string | null;
-  status: string;
+  status: string; // "ACTIVE" | ...
   isNew: boolean;
-  specifications: Record<string, unknown> | null;
-  categories: CategoryPublic[];
-  inventory: InventoryPublic | null;
-  images: ImagePublic[];
+  specifications: Record<string, unknown> | null; // mapa libre
+  categories: { categoryId: string; name: string; description: string }[];
+  inventory: { inventoryId: string; quantity: number; location: string } | null;
+  images: { productImagesId: string; publicUrl: string }[];
 }
 
-// "You may also like" comes from a list endpoint (ProductFilterResponseDTO),
-// both DTOs share these fields, so we only pick what the card needs
-type RelatedProduct = Pick<
-  Product,
-  "productId" | "name" | "description" | "price" | "isPromo" | "discountedPrice" | "image"
->;
+// TODO: ajustar cuando exista el servicio de reviews
+interface Review {
+  reviewId: string;
+  userName: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+interface PagedReviews {
+  content: Review[];
+  page: number; // 0-based
+  size: number;
+  totalElements: number;
+  totalPages: number;
+}
 
-/* ============================================================
-   FAKE BACKEND
-   Replace with real fetches later (features/products/api):
-   GET /products/{id}  and  GET /products?category=...
-   Ids 1-6 match the ones used in the Products page, so the links work.
-   ============================================================ */
+interface RelatedProduct {
+  productId: string;
+  name: string;
+  price: number;
+  image: string | null;
+  category?: string;
+}
 
-// Small builder so the fake list stays short; override any field with `extra`
-const mk = (
-  n: number,
-  name: string,
-  description: string,
-  price: number,
-  category: string,
-  extra: Partial<Product> = {}
-): Product => ({
-  productId: `a1f0c6de-${String(n).padStart(4, "0")}-4b1a-9a10-000000000000`,
-  name,
-  description,
-  price,
-  discountedPrice: price,
-  averageRating: 4.6,
-  totalReviews: 20,
-  isPromo: false,
-  discountPercentage: 0,
-  image: `/products/${n}.jpg`,
-  sku: `SKU-${n}`,
-  inventoryStatus: true,
-  createdAt: "2026-01-01T10:00:00",
-  promoEndsAt: null,
-  status: "ACTIVE",
-  isNew: false,
-  specifications: { material: "Brushed stainless steel", weight_g: 92, warranty: "2 years" },
-  categories: [{ categoryId: `cat-${category}`, name: category }],
-  inventory: { quantity: 20 },
-  images: [
-    { imageId: `${n}-a`, url: `/products/${n}.jpg`, isPrimary: true },
-    { imageId: `${n}-b`, url: `/products/${n}-2.jpg`, isPrimary: false },
-    { imageId: `${n}-c`, url: `/products/${n}-3.jpg`, isPrimary: false },
-    { imageId: `${n}-d`, url: `/products/${n}-4.jpg`, isPrimary: false },
-  ],
-  ...extra,
-});
+/* ---------------------------- Helpers ---------------------------- */
+const formatPrice = (n: number) =>
+  new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" }).format(n);
 
-const FAKE_DB: Product[] = [
-  mk(1, "Field Chrono 38", "Machined from 316L brushed stainless steel with a bead-blasted matte black dial, anti-reflective sapphire crystal, and quick-release Italian calfskin strap.", 280, "Watches", {
-    isNew: true, totalReviews: 18,
-    specifications: { case_diameter: "38 mm", profile: "9.2 mm", water_resistance: "5 ATM", movement: "Swiss Ronda 515", battery_reserve: "45 months" },
-    inventory: { quantity: 24 },
-  }),
-  mk(2, "Monolith Desk Speaker", "Anodized aluminum with warm acoustics.", 400, "Audio", {
-    isPromo: true, discountPercentage: 15, discountedPrice: 340, promoEndsAt: "2026-12-01T23:59:00", totalReviews: 132, averageRating: 4.8,
-    specifications: { drivers: "2 x 40 mm", connectivity: "Bluetooth 5.3, USB-C", battery: "12 h" },
-  }),
-  mk(3, "Canvas Weekender Tote", "Heavyweight sand canvas with bridle trim.", 215, "Bags", {
-    totalReviews: 9, inventory: { quantity: 3 },
-    specifications: { material: "Waxed canvas", capacity: "32 L", closure: "Brass zip" },
-  }),
-  mk(4, "Opal Table Lamp", "Spun aluminum with diffused opal glass.", 195, "Home", { isNew: true, totalReviews: 61 }),
-  mk(5, "Gooseneck Kettle", "Matte off-white steel with walnut handle.", 145, "Home", {
-    inventoryStatus: false, inventory: { quantity: 0 }, totalReviews: 74,
-  }),
-  mk(6, "Travertine Catchall", "Carved natural stone desk organizer.", 80, "Accessories", {
-    isPromo: true, discountPercentage: 15, discountedPrice: 68, promoEndsAt: "2026-11-30T23:59:00", totalReviews: 7,
-  }),
-];
-
-// Simulates GET /products/{id}. Resolves null when the id does not exist (404)
-const fakeFetchProduct = (id: string) =>
-  new Promise<Product | null>((resolve) =>
-    setTimeout(
-      () =>
-        resolve(
-          FAKE_DB.find(
-            (p) => p.productId === id || p.productId === `a1f0c6de-${id.padStart(4, "0")}-4b1a-9a10-000000000000`
-          ) ?? null
-        ),
-      400
-    )
-  );
-
-// Simulates GET /products?category=...&size=4 (same category first, excluding itself)
-const fakeFetchRelated = (excludeId: string, category?: string) =>
-  new Promise<RelatedProduct[]>((resolve) =>
-    setTimeout(() => {
-      const others = FAKE_DB.filter((p) => p.productId !== excludeId);
-      const sameCategory = others.filter((p) => p.categories.some((c) => c.name === category));
-      const rest = others.filter((p) => !sameCategory.includes(p));
-      resolve([...sameCategory, ...rest].slice(0, 4));
-    }, 300)
-  );
-
-/* ============================================================
-   HELPERS
-   (formatPrice, formatDate and PriceTag repeat from Home / Products,
-   so they are good candidates for shared/helpers and shared/ui)
-   ============================================================ */
-const navLinks = [
-  { label: "Home", href: "/" },
-  { label: "Products", href: "/products" },
-  { label: "New In", href: "/products" },
-  { label: "Stories", href: "/" },
-];
-
-// Change the currency here once the backend defines it
-const formatPrice = (value: number) =>
-  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value);
-
-// "2026-12-01T23:59:00" -> "Dec 1"
 const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  new Date(iso).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 
-// "case_diameter" -> "Case diameter"
-const formatKey = (key: string) => {
-  const text = key.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
-  return text.charAt(0).toUpperCase() + text.slice(1);
+// "warranty_months" -> "Warranty months"
+const formatKey = (k: string) => {
+  const s = k.replace(/[_-]+/g, " ").trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
 };
 
-// Here the stock comes from inventory.quantity, so it is passed in separately
-const getBadge = (p: Product, stock: number) => {
-  if (!p.inventoryStatus) return { label: "Sold out", style: "bg-disabled text-muted" };
-  if (p.isPromo) return { label: `-${Math.round(p.discountPercentage)}%`, style: "bg-ter text-primary" };
-  if (p.isNew) return { label: "New", style: "bg-badge-new text-on-badge-new" };
-  if (stock <= 5) return { label: "Limited", style: "bg-badge-limited text-on-badge-limited" };
-  if (p.totalReviews >= 50) return { label: "Popular", style: "bg-badge-popular text-on-badge-popular" };
-  return null;
+// specifications es un mapa libre: los valores pueden ser string, number, boolean, etc.
+const formatSpecValue = (v: unknown): string => {
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (v === null || v === undefined || v === "") return "—";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
 };
 
-// Could be a component (shared/ui/PriceTag): regular or discounted price
-function PriceTag({ p, large = false }: { p: Pick<Product, "isPromo" | "price" | "discountedPrice">; large?: boolean }) {
-  const main = large ? "text-title-lg" : "text-label-lg";
-  if (!p.isPromo) {
-    return <span className={`${main} tabular-nums`}>{formatPrice(p.price)}</span>;
-  }
+/* ---- Productos recomendados: ESTÁTICOS por ahora ----
+   Después se reemplaza por una consulta (ej. por categoría). */
+const RELATED_PLACEHOLDER: RelatedProduct[] = Array.from({ length: 8 }, (_, i) => ({
+  productId: `placeholder-${i}`,
+  name: `Related product ${i + 1}`,
+  price: 499 + i * 150,
+  image: null,
+  category: "Category",
+}));
+
+const REVIEWS_PAGE_SIZE = 5;
+
+/* ============================================================
+   PAGE
+   ============================================================ */
+export default function ProductDetailPage() {
   return (
-    <span className="flex items-baseline gap-2 tabular-nums">
-      <span className={main}>{formatPrice(p.discountedPrice)}</span>
-      <span className="text-label-sm text-muted line-through">{formatPrice(p.price)}</span>
-    </span>
+    <Suspense fallback={null}>
+      <ProductDetailContent />
+    </Suspense>
   );
 }
 
-/* ============================================================
-   PRODUCT DETAIL CONTENT
-   The whole page body. It is wrapped in <Suspense> at the bottom of the
-   file because useParams() reads request-time data (the id).
-   ============================================================ */
 function ProductDetailContent() {
-  // The [id] folder name becomes the "id" param of the URL
   const { id } = useParams<{ id: string }>();
 
-  // --- Theme (comes from your ThemeContext) ---
-  const { theme, setTheme, themes, mounted } = useAppTheme();
+  // Endpoint público: sin token
+  const api = useApi({ getToken: () => null });
+  const apiRef = useRef(api);
+  apiRef.current = api;
 
-  // --- Product state ---
-  const [product, setProduct] = useState<Product | null>(null);
-  const [related, setRelated] = useState<RelatedProduct[]>([]);
+  // null = no autenticado
+  const { session } = useAuth();
+
+  /* ---- Product state ---- */
+  const [product, setProduct] = useState<ProductDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState<"ok" | "notFound" | "error">("ok");
+  const [reloadKey, setReloadKey] = useState(0);
 
-  // --- Purchase UI state ---
+  /* ---- Purchase UI ---- */
   const [selectedImage, setSelectedImage] = useState(0);
   const [qty, setQty] = useState(1);
   const [saved, setSaved] = useState(false);
 
-  // --- Other UI state ---
-  // Replace cartCount with your CartContext later
-  const [cartCount, setCartCount] = useState(0);
-  const [themeOpen, setThemeOpen] = useState(false);
-  const [authOpen, setAuthOpen] = useState(false);
-  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  /* ---- Reviews (paginadas; el servicio se agrega después) ---- */
+  const [reviews, setReviews] = useState<PagedReviews | null>(null);
+  const [reviewsPage, setReviewsPage] = useState(0);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
 
-  // Load the product every time the id in the URL changes
+  /* ---- Cargar producto cada vez que cambia el id ---- */
   useEffect(() => {
-    let ignore = false; // avoids using an old response if the id changed meanwhile
+    let ignore = false;
     setLoading(true);
+    setStatus("ok");
     setSelectedImage(0);
     setQty(1);
     setSaved(false);
+    setReviewsPage(0);
 
-    fakeFetchProduct(id).then((res) => {
-      if (ignore) return;
-      setProduct(res);
-      setLoading(false);
-    });
+    // useApi ya antepone /api/ecommerce
+    apiRef.current
+      .get<ProductDetail>(`/product/get-product-public/${id}`)
+      .then((res) => {
+        if (ignore) return;
+        setProduct(res);
+        setLoading(false);
+      })
+      .catch((e) => {
+        if (ignore) return;
+        setProduct(null);
+        setStatus(e instanceof ApiError && e.status === 404 ? "notFound" : "error");
+        setLoading(false);
+      });
 
     return () => {
       ignore = true;
     };
-  }, [id]);
+  }, [id, reloadKey]);
 
-  // Load "You may also like" once we know the product and its category
+  /* ---- Cargar reviews (cuando exista el servicio) ----
+     Descomentar y ajustar la ruta/DTO:
+
   useEffect(() => {
     if (!product) return;
     let ignore = false;
+    setReviewsLoading(true);
 
-    fakeFetchRelated(product.productId, product.categories[0]?.name).then((res) => {
-      if (!ignore) setRelated(res);
-    });
+    apiRef.current
+      .get<PagedReviews>(`/review/product/${product.productId}`, {
+        params: { page: reviewsPage, size: REVIEWS_PAGE_SIZE },
+      })
+      .then((res) => !ignore && setReviews(res))
+      .catch(() => {})
+      .finally(() => !ignore && setReviewsLoading(false));
 
-    return () => {
-      ignore = true;
-    };
-  }, [product]);
+    return () => { ignore = true; };
+  }, [product, reviewsPage]);
+  */
 
-  // Derived values (computed on each render, no extra state needed)
+  /* ---- Derivados ---- */
   const stock = product?.inventory?.quantity ?? 0;
-  const canBuy = !!product && product.inventoryStatus && stock > 0;
-  const badge = product ? getBadge(product, stock) : null;
-  const specs = Object.entries(product?.specifications ?? {});
+  const soldOut = !product || product.inventoryStatus === "OUT_OF_STOCK" || stock <= 0;
+  const unavailable = !product || product.status !== "ACTIVE";
+  const canBuy = !soldOut && !unavailable;
 
-  // Gallery: use the images list, or fall back to the main image
+  const discount = product?.discountPercentage ?? 0;
+  const hasPromo =
+    !!product?.isPromo &&
+    discount > 0 &&
+    (!product.promoEndsAt || new Date(product.promoEndsAt) > new Date());
+  const finalPrice = product
+    ? hasPromo
+      ? product.discountedPrice ?? product.price * (1 - discount / 100)
+      : product.price
+    : 0;
+
+  // Galería: primero `image`, luego el resto de `images` sin repetir
   const gallery = product
-    ? product.images.length > 0
-      ? product.images.map((i) => i.url)
-      : product.image
-        ? [product.image]
-        : []
+    ? Array.from(
+        new Set([product.image, ...product.images.map((i) => i.publicUrl)].filter(Boolean) as string[])
+      )
     : [];
 
-  // --- Functions ---
-  // Stepper: keeps the quantity between 1 and the available stock
-  const changeQty = (delta: number) => {
+  const specs = Object.entries(product?.specifications ?? {});
+
+  /* ---- Acciones (estáticas: solo log) ---- */
+  const changeQty = (delta: number) =>
     setQty((prev) => Math.min(Math.max(1, prev + delta), Math.max(1, stock)));
+
+  const addToCart = () => {
+    if (!product) return;
+    console.log("[add to cart]", {
+      productId: product.productId,
+      name: product.name,
+      sku: product.sku,
+      quantity: qty,
+      unitPrice: finalPrice,
+      total: finalPrice * qty,
+    });
   };
 
-  // Adds the chosen quantity to the cart
-  const addToCart = () => setCartCount((prev) => prev + qty);
+  const toggleSave = () => {
+    if (!product) return;
+    const next = !saved;
+    setSaved(next);
+    console.log(next ? "[save]" : "[unsave]", { productId: product.productId, name: product.name });
+  };
 
-  const isSignIn = authMode === "signin";
+  const submitReview = useCallback(
+    (data: { rating: number; comment: string }) => {
+      if (!product) return;
+      // TODO: POST al servicio de reviews (auth: true)
+      console.log("[review]", { productId: product.productId, ...data });
+    },
+    [product]
+  );
 
+  /* ============================================================ */
   return (
     <div className="flex min-h-screen flex-col bg-primary text-ter">
-
       <main className="flex-1">
-        {/* Loading state */}
-        {loading && <p className="py-32 text-center text-body-md text-muted">Loading...</p>}
+        {loading && <DetailSkeleton />}
 
-        {/* Not found state (the backend returned 404 / null for this id) */}
-        {!loading && !product && (
-          <div className="flex flex-col items-center gap-4 py-32 text-center">
-            <h1 className="text-headline-md">Product not found</h1>
-            <p className="text-body-md text-muted">This product does not exist or is no longer available.</p>
-            <Link href="/products" className="rounded-full bg-ter px-7 py-3 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90">
-              Back to products
-            </Link>
-          </div>
+        {!loading && status === "notFound" && (
+          <Message
+            title="Product not found"
+            text="This product does not exist or is no longer available."
+            action={<Link href="/search" className="rounded-full bg-ter px-7 py-3 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90">Back to search</Link>}
+          />
+        )}
+
+        {!loading && status === "error" && (
+          <Message
+            title="Something went wrong"
+            text="We couldn't load this product. Try again."
+            action={
+              <button
+                onClick={() => setReloadKey((k) => k + 1)}
+                className="rounded-full bg-ter px-7 py-3 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90"
+              >
+                Retry
+              </button>
+            }
+          />
         )}
 
         {!loading && product && (
@@ -315,12 +281,15 @@ function ProductDetailContent() {
             {/* ======================= BREADCRUMB ======================= */}
             <div className="bg-sub py-4">
               <div className="mx-auto max-w-7xl px-6 lg:px-8">
-                <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-body-md text-muted">
-                  <Link href="/products" className="transition-colors duration-200 hover:text-ter">Products</Link>
+                <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-body-md text-muted">
+                  <Link href="/search" className="transition-colors duration-200 hover:text-ter">Products</Link>
                   {product.categories[0] && (
                     <>
                       <span aria-hidden="true">/</span>
-                      <Link href="/products" className="transition-colors duration-200 hover:text-ter">
+                      <Link
+                        href={`/search?categories=${product.categories[0].categoryId}`}
+                        className="transition-colors duration-200 hover:text-ter"
+                      >
                         {product.categories[0].name}
                       </Link>
                     </>
@@ -331,28 +300,40 @@ function ProductDetailContent() {
               </div>
             </div>
 
-            {/* ======================= PRODUCT DETAIL ======================= */}
+            {/* ======================= DETAIL ======================= */}
             <section className="bg-primary py-12 lg:py-16">
               <div className="mx-auto max-w-7xl px-6 lg:px-8">
                 <div className="grid grid-cols-1 items-start gap-12 lg:grid-cols-2">
-                  {/* ---- LEFT: gallery ----
-                      Could be a component: <ProductGallery images={gallery} /> */}
+                  {/* ---- Galería ---- */}
                   <div className="flex flex-col gap-3">
-                    <div className="aspect-square w-full overflow-hidden rounded-2xl border border-border bg-sub">
-                      {gallery[selectedImage] && (
-                        <img src={gallery[selectedImage]} alt={product.name} className="h-full w-full object-cover" />
+                    <div className="relative aspect-square w-full overflow-hidden rounded-2xl border border-border bg-sub">
+                      {gallery[selectedImage] ? (
+                        <motion.img
+                          key={gallery[selectedImage]}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: 0.3 }}
+                          src={gallery[selectedImage]}
+                          alt={product.name}
+                          className={`h-full w-full object-cover ${!canBuy ? "grayscale" : ""}`}
+                        />
+                      ) : (
+                        <span className="flex h-full w-full flex-col items-center justify-center gap-2 text-muted">
+                          <ImageOff size={40} strokeWidth={1.5} />
+                          <span className="text-label-sm">No image</span>
+                        </span>
                       )}
                     </div>
 
-                    {/* Thumbnails: the selected one gets a dark border */}
                     {gallery.length > 1 && (
-                      <div className="grid grid-cols-4 gap-3">
-                        {gallery.slice(0, 4).map((url, i) => (
+                      <div className="flex gap-3 overflow-x-auto pb-1">
+                        {gallery.map((url, i) => (
                           <button
                             key={url}
                             onClick={() => setSelectedImage(i)}
                             aria-label={`Show image ${i + 1}`}
-                            className={`aspect-square overflow-hidden rounded-2xl bg-sub transition-colors duration-200 ${
+                            aria-current={selectedImage === i}
+                            className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-sub transition-colors duration-200 sm:h-24 sm:w-24 ${
                               selectedImage === i ? "border-2 border-ter" : "border border-border hover:border-selected"
                             }`}
                           >
@@ -363,19 +344,36 @@ function ProductDetailContent() {
                     )}
                   </div>
 
-                  {/* ---- RIGHT: info and actions ---- */}
+                  {/* ---- Info y acciones ---- */}
                   <div className="flex flex-col gap-6">
                     <div className="flex flex-col gap-3">
-                      {badge && (
-                        <div>
-                          <span className={`rounded-full px-2.5 py-0.5 text-label-sm ${badge.style}`}>{badge.label}</span>
-                        </div>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!canBuy ? (
+                          <span className="rounded-full bg-ter px-2.5 py-0.5 text-label-sm text-primary">
+                            {soldOut ? "Sold out" : "Unavailable"}
+                          </span>
+                        ) : (
+                          <>
+                            {hasPromo && (
+                              <span className="rounded-full bg-badge-popular px-2.5 py-0.5 text-label-sm text-on-badge-popular">
+                                -{discount}%
+                              </span>
+                            )}
+                            {product.inventoryStatus === "LOW_STOCK" && (
+                              <span className="rounded-full bg-badge-limited px-2.5 py-0.5 text-label-sm text-on-badge-limited">
+                                Low stock
+                              </span>
+                            )}
+                            {product.isNew && (
+                              <span className="rounded-full bg-ter px-2.5 py-0.5 text-label-sm text-primary">New</span>
+                            )}
+                          </>
+                        )}
+                      </div>
 
                       <h1 className="text-headline-md">{product.name}</h1>
 
-                      {/* Rating + SKU */}
-                      <div className="flex items-center gap-3 text-label-sm text-muted">
+                      <div className="flex flex-wrap items-center gap-3 text-label-sm text-muted">
                         {product.totalReviews > 0 && (
                           <span className="flex items-center gap-1 tabular-nums">
                             <Star size={12} className="fill-current" />
@@ -385,20 +383,26 @@ function ProductDetailContent() {
                         <span>SKU {product.sku}</span>
                       </div>
 
-                      <PriceTag p={product} large />
-                      {product.isPromo && product.promoEndsAt && (
+                      <div className="flex flex-wrap items-baseline gap-3 tabular-nums">
+                        <span className={`text-headline-md ${canBuy ? "text-ter" : "text-muted"}`}>
+                          {formatPrice(finalPrice)}
+                        </span>
+                        {hasPromo && (
+                          <span className="text-body-md text-muted line-through">{formatPrice(product.price)}</span>
+                        )}
+                      </div>
+                      {hasPromo && product.promoEndsAt && (
                         <p className="text-label-sm text-muted">Sale ends {formatDate(product.promoEndsAt)}</p>
                       )}
 
                       <p className="max-w-prose text-body-md leading-relaxed text-muted">{product.description}</p>
 
-                      {/* Stock hint: only when it is running low */}
                       {canBuy && stock <= 5 && (
                         <p className="text-label-sm text-muted">Only {stock} left in stock</p>
                       )}
                     </div>
 
-                    {/* Quantity + actions */}
+                    {/* Cantidad + acciones */}
                     <div className="flex flex-col gap-3 pt-2">
                       <div className="flex items-center gap-3">
                         <div className="inline-flex items-center rounded-full border border-border bg-primary px-2 py-1">
@@ -426,13 +430,12 @@ function ProductDetailContent() {
                           disabled={!canBuy}
                           className="flex-1 rounded-full bg-ter px-6 py-3 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90 disabled:bg-disabled disabled:text-muted"
                         >
-                          {canBuy ? "Add to cart" : "Sold out"}
+                          {canBuy ? "Add to cart" : soldOut ? "Sold out" : "Unavailable"}
                         </button>
                       </div>
 
-                      {/* Save toggle (local state for now, later a wishlist endpoint) */}
                       <button
-                        onClick={() => setSaved((v) => !v)}
+                        onClick={toggleSave}
                         aria-pressed={saved}
                         className="flex w-full items-center justify-center gap-2 rounded-full bg-sub px-6 py-3 text-label-lg transition-colors duration-200 hover:bg-hover"
                       >
@@ -441,49 +444,31 @@ function ProductDetailContent() {
                       </button>
                     </div>
 
-                    {/* ---- Collapsible sections ----
-                        Native <details>: opens and closes without any state.
-                        Could be a component: <Accordion /> */}
+                    {/* ---- Detalles (specifications = mapa libre) ---- */}
                     <div className="pt-4">
-                      <details open className="group border-t border-border py-4">
+                      <details open className="group border-y border-border py-4">
                         <summary className="flex cursor-pointer list-none items-center justify-between text-title-md">
                           Details
                           <ChevronDown size={20} className="text-muted transition-transform duration-200 group-open:rotate-180" />
                         </summary>
-                        {/* specifications comes from the backend as a free key/value map */}
-                        {specs.length > 0 ? (
+                        {specs.length > 0 || product.inventory?.location ? (
                           <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-body-md">
                             {specs.map(([key, value]) => (
                               <div key={key} className="contents">
                                 <dt className="text-muted">{formatKey(key)}</dt>
-                                <dd>{String(value)}</dd>
+                                <dd>{formatSpecValue(value)}</dd>
                               </div>
                             ))}
+                            {product.inventory?.location && (
+                              <div className="contents">
+                                <dt className="text-muted">Warehouse</dt>
+                                <dd>{product.inventory.location}</dd>
+                              </div>
+                            )}
                           </dl>
                         ) : (
                           <p className="mt-3 text-body-md text-muted">No additional details for this product.</p>
                         )}
-                      </details>
-
-                      {/* Shipping and returns are store-wide copy, not part of the DTO */}
-                      <details className="group border-t border-border py-4">
-                        <summary className="flex cursor-pointer list-none items-center justify-between text-title-md">
-                          Shipping
-                          <ChevronDown size={20} className="text-muted transition-transform duration-200 group-open:rotate-180" />
-                        </summary>
-                        <p className="mt-3 text-body-md leading-relaxed text-muted">
-                          Complimentary carbon-neutral courier delivery on orders over $150. Dispatches from our studio within 24 hours.
-                        </p>
-                      </details>
-
-                      <details className="group border-y border-border py-4">
-                        <summary className="flex cursor-pointer list-none items-center justify-between text-title-md">
-                          Returns
-                          <ChevronDown size={20} className="text-muted transition-transform duration-200 group-open:rotate-180" />
-                        </summary>
-                        <p className="mt-3 text-body-md leading-relaxed text-muted">
-                          Unworn items may be returned in their original presentation box within 30 days for a full refund or exchange.
-                        </p>
                       </details>
                     </div>
                   </div>
@@ -491,55 +476,259 @@ function ProductDetailContent() {
               </div>
             </section>
 
-            {/* ======================= YOU MAY ALSO LIKE =======================
-                Could be a component: <RelatedProducts products={related} /> */}
-            {related.length > 0 && (
-              <section className="border-t border-border bg-primary py-16">
-                <div className="mx-auto max-w-7xl px-6 lg:px-8">
-                  <h2 className="mb-8 text-headline-md">You may also like</h2>
-                  <div className="grid grid-cols-1 items-stretch gap-6 sm:grid-cols-2 lg:grid-cols-4">
-                    {related.map((r) => (
-                      <Link
-                        key={r.productId}
-                        href={`/products/${r.productId}`}
-                        className="flex flex-col overflow-hidden rounded-2xl border border-border bg-primary transition-colors duration-200 hover:border-selected"
-                      >
-                        <div className="aspect-square overflow-hidden bg-sub">
-                          {r.image && <img src={r.image} alt={r.name} className="h-full w-full object-cover" />}
-                        </div>
-                        <div className="flex flex-col gap-1.5 p-5">
-                          <div className="flex items-center justify-between gap-2">
-                            <h3 className="text-title-md">{r.name}</h3>
-                            <PriceTag p={r} />
-                          </div>
-                          <p className="line-clamp-1 text-body-md text-muted">{r.description}</p>
-                        </div>
-                      </Link>
-                    ))}
-                  </div>
+            {/* ======================= REVIEWS ======================= */}
+            <section className="border-t border-border bg-primary py-16" aria-labelledby="reviews-title">
+              <div className="mx-auto max-w-4xl px-6 lg:px-8">
+                <div className="mb-8 flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 id="reviews-title" className="text-headline-md">Reviews</h2>
+                  {product.totalReviews > 0 && (
+                    <p className="flex items-center gap-1.5 text-body-md text-muted tabular-nums">
+                      <Star size={14} className="fill-current text-ter" />
+                      {product.averageRating.toFixed(1)} · {product.totalReviews} reviews
+                    </p>
+                  )}
                 </div>
-              </section>
-            )}
+
+                {/* Dejar review: solo con sesión */}
+                {session ? (
+                  <ReviewForm onSubmit={submitReview} />
+                ) : (
+                  <p className="mb-8 rounded-2xl bg-sub p-5 text-body-md text-muted">
+                    <Link href="/login" className="text-ter underline">Sign in</Link> to leave a review.
+                  </p>
+                )}
+
+                {/* Lista paginada */}
+                {!reviews || reviews.content.length === 0 ? (
+                  <p className="py-10 text-center text-body-md text-muted">
+                    {reviewsLoading ? "Loading reviews…" : "No reviews yet."}
+                  </p>
+                ) : (
+                  <>
+                    <ul className="divide-y divide-border" aria-busy={reviewsLoading}>
+                      {reviews.content.map((r) => (
+                        <li key={r.reviewId} className="flex flex-col gap-2 py-5">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-title-md">{r.userName}</span>
+                            <span className="text-label-sm text-muted">{formatDate(r.createdAt)}</span>
+                          </div>
+                          <Stars value={r.rating} />
+                          <p className="text-body-md text-muted">{r.comment}</p>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {reviews.totalPages > 1 && (
+                      <div className="mt-8 flex items-center justify-center gap-4">
+                        <button
+                          onClick={() => setReviewsPage((p) => p - 1)}
+                          disabled={reviewsPage === 0 || reviewsLoading}
+                          aria-label="Previous reviews"
+                          className="flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200 hover:bg-hover disabled:text-muted disabled:hover:bg-transparent"
+                        >
+                          <ChevronLeft size={18} />
+                        </button>
+                        <span className="text-body-md tabular-nums text-muted">
+                          {reviewsPage + 1} / {reviews.totalPages}
+                        </span>
+                        <button
+                          onClick={() => setReviewsPage((p) => p + 1)}
+                          disabled={reviewsPage >= reviews.totalPages - 1 || reviewsLoading}
+                          aria-label="Next reviews"
+                          className="flex h-10 w-10 items-center justify-center rounded-full transition-colors duration-200 hover:bg-hover disabled:text-muted disabled:hover:bg-transparent"
+                        >
+                          <ChevronRight size={18} />
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+
+            {/* ======================= YOU MAY ALSO LIKE (slider) ======================= */}
+            <RelatedSlider products={RELATED_PLACEHOLDER} />
           </>
         )}
       </main>
 
-      {/* ======================= FOOTER =======================
-          Could be a component: <Footer /> */}
       <FooterPublicLayout />
     </div>
   );
 }
 
 /* ============================================================
-   PAGE EXPORT
-   Suspense lets Next prerender the shell and wait for the request-time
-   data (the id) before rendering ProductDetailContent.
+   Sub-componentes (viven en este mismo archivo)
    ============================================================ */
-export default function ProductDetailPage() {
+
+function Message({ title, text, action }: { title: string; text: string; action: React.ReactNode }) {
   return (
-    <Suspense fallback={<p className="p-8 text-body-md text-muted">Loading...</p>}>
-      <ProductDetailContent />
-    </Suspense>
+    <div className="flex flex-col items-center gap-4 py-32 text-center">
+      <h1 className="text-headline-md">{title}</h1>
+      <p className="text-body-md text-muted">{text}</p>
+      {action}
+    </div>
+  );
+}
+
+function DetailSkeleton() {
+  return (
+    <div className="mx-auto max-w-7xl px-6 py-12 lg:px-8 lg:py-16" aria-hidden>
+      <div className="grid grid-cols-1 gap-12 lg:grid-cols-2">
+        <div className="aspect-square animate-pulse rounded-2xl bg-sub" />
+        <div className="flex flex-col gap-4">
+          <div className="h-6 w-24 animate-pulse rounded-full bg-sub" />
+          <div className="h-9 w-4/5 animate-pulse rounded bg-sub" />
+          <div className="h-4 w-1/3 animate-pulse rounded bg-sub" />
+          <div className="h-8 w-40 animate-pulse rounded bg-sub" />
+          <div className="h-20 w-full animate-pulse rounded bg-sub" />
+          <div className="h-12 w-full animate-pulse rounded-full bg-sub" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* Estrellas de solo lectura */
+function Stars({ value }: { value: number }) {
+  return (
+    <span className="flex items-center gap-0.5 text-ter" aria-label={`${value} out of 5`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <Star key={n} size={14} fill={n <= Math.round(value) ? "currentColor" : "none"} />
+      ))}
+    </span>
+  );
+}
+
+/* Formulario de review (solo se muestra con sesión) */
+function ReviewForm({ onSubmit }: { onSubmit: (d: { rating: number; comment: string }) => void }) {
+  const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState("");
+
+  const send = () => {
+    if (rating === 0) return;
+    onSubmit({ rating, comment: comment.trim() });
+    setRating(0);
+    setComment("");
+  };
+
+  return (
+    <div className="mb-8 flex flex-col gap-4 rounded-2xl border border-border bg-sub p-5">
+      <p className="text-title-md">Write a review</p>
+
+      <div className="flex items-center gap-1" role="radiogroup" aria-label="Rating">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={rating === n}
+            aria-label={`${n} star${n > 1 ? "s" : ""}`}
+            onClick={() => setRating(n)}
+            className="rounded-full p-1 text-ter transition-transform duration-150 hover:scale-110"
+          >
+            <Star size={22} fill={n <= rating ? "currentColor" : "none"} />
+          </button>
+        ))}
+      </div>
+
+      <label className="sr-only" htmlFor="review-comment">Your review</label>
+      <textarea
+        id="review-comment"
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        rows={4}
+        placeholder="What did you think of this product?"
+        className="w-full resize-y rounded-2xl border border-border bg-primary px-4 py-3 text-body-md focus:border-ter focus:outline-none"
+      />
+
+      <div>
+        <button
+          onClick={send}
+          disabled={rating === 0}
+          className="rounded-full bg-ter px-6 py-2.5 text-label-lg text-primary transition-colors duration-200 hover:bg-ter/90 disabled:bg-disabled disabled:text-muted"
+        >
+          Submit review
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* Slider horizontal con scroll-snap y flechas (sin librerías) */
+function RelatedSlider({ products }: { products: RelatedProduct[] }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(true);
+
+  const sync = useCallback(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    setCanPrev(el.scrollLeft > 4);
+    setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, [sync, products.length]);
+
+  const scrollByPage = (dir: 1 | -1) => {
+    const el = trackRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * el.clientWidth * 0.9, behavior: "smooth" });
+  };
+
+  if (products.length === 0) return null;
+
+  const arrowCls =
+    "flex h-10 w-10 items-center justify-center rounded-full border border-border bg-primary transition-colors duration-200 hover:bg-hover disabled:text-muted disabled:hover:bg-primary";
+
+  return (
+    <section className="border-t border-border bg-primary py-16" aria-labelledby="related-title">
+      <div className="mx-auto max-w-7xl px-6 lg:px-8">
+        <div className="mb-8 flex items-center justify-between gap-4">
+          <h2 id="related-title" className="text-headline-md">You may also like</h2>
+          <div className="flex gap-2">
+            <button onClick={() => scrollByPage(-1)} disabled={!canPrev} aria-label="Previous products" className={arrowCls}>
+              <ChevronLeft size={18} />
+            </button>
+            <button onClick={() => scrollByPage(1)} disabled={!canNext} aria-label="Next products" className={arrowCls}>
+              <ChevronRight size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div
+          ref={trackRef}
+          onScroll={sync}
+          className="-mx-1 flex snap-x snap-mandatory gap-6 overflow-x-auto scroll-smooth px-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
+          {products.map((r) => (
+            <Link
+              key={r.productId}
+              href={`/products/${r.productId}`}
+              className="flex w-64 shrink-0 snap-start flex-col overflow-hidden rounded-2xl border border-border bg-primary transition-colors duration-200 hover:border-selected sm:w-72"
+            >
+              <div className="aspect-square overflow-hidden bg-sub">
+                {r.image ? (
+                  <img src={r.image} alt={r.name} className="h-full w-full object-cover" />
+                ) : (
+                  <span className="flex h-full w-full items-center justify-center text-muted">
+                    <ImageOff size={28} strokeWidth={1.5} />
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-col gap-1 p-5">
+                {r.category && <span className="text-label-sm text-muted">{r.category}</span>}
+                <h3 className="line-clamp-1 text-title-md">{r.name}</h3>
+                <span className="text-body-md tabular-nums">{formatPrice(r.price)}</span>
+              </div>
+            </Link>
+          ))}
+        </div>
+      </div>
+    </section>
   );
 }
